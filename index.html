@@ -2,112 +2,2517 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <title>BinBuddy — AI Waste Segregation Assistant</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>BinBuddy — Waste Segregation Assistant</title>
+  <meta name="description" content="Classify waste into the 5 Indian SWM 2016 bins using your camera or photo, with English and Hindi voice guidance." />
+  <meta property="og:title" content="BinBuddy — Waste Segregation Assistant" />
+  <meta property="og:description" content="Classify waste into the 5 Indian SWM 2016 bins using your camera or photo, with English and Hindi voice guidance." />
 
-  <!-- 1. IMPORT ML LIBRARIES (Zero Paid Software) -->
-  <!-- TensorFlow.js runs neural networks directly inside the browser (no GPU server needed) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Noto+Sans+Devanagari:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- TensorFlow.js, MobileNet, and KNN Classifier (in-browser, no paid APIs) -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0"></script>
-  <!-- MobileNet is a pre-trained CNN that converts any waste photo into numerical features -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1"></script>
-  <!-- KNN Classifier lets Team BinBuddy train custom Indian waste classes on top of MobileNet -->
   <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier@1.2.4"></script>
+
+  <style>
+    :root {
+      --bg: #f6f7f5;
+      --surface: #ffffff;
+      --surface-subtle: #eff2ee;
+      --border: #dfe4dd;
+      --border-strong: #c6cec3;
+      --ink: #141917;
+      --ink-muted: #4f5b55;
+      --ink-faint: #6c7872;
+      --accent: #166534;
+      --accent-hover: #14532d;
+      --accent-soft: #ecf7ef;
+      --danger: #b91c1c;
+      --danger-soft: #fef2f2;
+
+      /* SWM 2016 bin semantic colors */
+      --bin-0-solid: #15803d;
+      --bin-0-bg: #f0fdf4;
+      --bin-0-border: #bbf7d0;
+      --bin-0-text: #14532d;
+
+      --bin-1-solid: #1d4ed8;
+      --bin-1-bg: #eff6ff;
+      --bin-1-border: #bfdbfe;
+      --bin-1-text: #1e3a8a;
+
+      --bin-2-solid: #b91c1c;
+      --bin-2-bg: #fef2f2;
+      --bin-2-border: #fecaca;
+      --bin-2-text: #7f1d1d;
+
+      --bin-3-solid: #a16207;
+      --bin-3-bg: #fefce8;
+      --bin-3-border: #fde68a;
+      --bin-3-text: #713f12;
+
+      --bin-4-solid: #374151;
+      --bin-4-bg: #f3f4f6;
+      --bin-4-border: #d1d5db;
+      --bin-4-text: #1f2937;
+
+      --radius-lg: 20px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --shadow-sm: 0 1px 2px rgba(20, 25, 23, 0.05);
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, textarea, select {
+      font-family: inherit;
+      font-size: inherit;
+    }
+
+    button {
+      cursor: pointer;
+    }
+
+    button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .tabular {
+      font-variant-numeric: tabular-nums;
+      font-family: var(--font-mono);
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Header (compact 56px single row) */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      height: 56px;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-width: 1180px;
+      height: 100%;
+      margin: 0 auto;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .brand {
+      font-size: 1.125rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+      text-decoration: none;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .topbar-admin-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .topbar-action-btn {
+      min-height: 38px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease), color 150ms var(--ease);
+    }
+
+    .topbar-action-load {
+      border: 1px solid var(--border-strong);
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .topbar-action-load:hover {
+      background: var(--surface-subtle);
+      border-color: var(--ink-muted);
+    }
+
+    .topbar-action-download {
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .topbar-action-download:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    @media (max-width: 640px) {
+      .topbar {
+        height: auto;
+        min-height: 56px;
+      }
+      .topbar-inner {
+        flex-wrap: wrap;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        gap: 8px;
+      }
+      .topbar-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+      }
+      .topbar-action-btn {
+        padding: 0 10px;
+        font-size: 0.75rem;
+      }
+    }
+
+    .mode-toggle {
+      min-height: 38px;
+      padding: 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--ink-faint);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 160ms var(--ease), color 160ms var(--ease), border-color 160ms var(--ease);
+    }
+
+    .mode-toggle:hover {
+      background: var(--surface-subtle);
+      color: var(--ink);
+      border-color: var(--border);
+    }
+
+    .mode-toggle[aria-pressed="true"] {
+      background: var(--ink);
+      color: #ffffff;
+      border-color: var(--ink);
+    }
+
+    /* Main container */
+    .shell {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 20px 16px 40px;
+    }
+
+    @media (min-width: 768px) {
+      .topbar-inner, .shell {
+        padding-left: 24px;
+        padding-right: 24px;
+      }
+      .shell {
+        padding-top: 28px;
+        padding-bottom: 56px;
+      }
+    }
+
+    .view-hidden {
+      display: none !important;
+    }
+
+    /* Inline subtle notice bar */
+    .notice {
+      padding: 12px 16px;
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--ink-muted);
+      font-size: 0.875rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+
+    .notice-warn {
+      background: #fefce8;
+      border-color: #fde68a;
+      color: #713f12;
+    }
+
+    .notice-error {
+      background: var(--danger-soft);
+      border-color: #fecaca;
+      color: #7f1d1d;
+    }
+
+    .notice-text {
+      flex: 1;
+      min-width: 200px;
+    }
+
+    .notice-action {
+      background: transparent;
+      border: none;
+      color: inherit;
+      font-weight: 600;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      padding: 6px 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Public Scanner Layout */
+    .public-intro {
+      margin-bottom: 20px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .public-title {
+      margin: 0;
+      font-size: clamp(1.5rem, 3vw, 2.25rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.15;
+      color: var(--ink);
+      text-wrap: balance;
+    }
+
+    .public-meta {
+      margin: 6px 0 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+    }
+
+    .segmented button {
+      min-height: 36px;
+      padding: 0 12px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 150ms var(--ease), color 150ms var(--ease);
+    }
+
+    .segmented button[aria-pressed="true"] {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .scanner-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 20px;
+      align-items: start;
+    }
+
+    @media (min-width: 960px) {
+      .scanner-grid {
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        gap: 28px;
+      }
+    }
+
+    .surface-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 16px;
+    }
+
+    @media (min-width: 768px) {
+      .surface-card {
+        padding: 20px;
+      }
+    }
+
+    /* Camera Viewport */
+    .viewport-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: #141917;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .viewport-wrap video,
+    .viewport-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .viewport-wrap img.preview-contain {
+      object-fit: contain;
+      background: #141917;
+    }
+
+    .camera-fallback {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 24px;
+      color: #f3f4f6;
+      gap: 12px;
+      background: #1a211e;
+    }
+
+    .camera-fallback svg {
+      opacity: 0.7;
+    }
+
+    .camera-fallback p {
+      margin: 0;
+      font-size: 0.9375rem;
+      max-width: 34ch;
+      color: #d6ddd9;
+    }
+
+    .viewport-tools {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      display: flex;
+      gap: 8px;
+      z-index: 2;
+    }
+
+    .icon-btn-overlay {
+      min-width: 44px;
+      min-height: 44px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(20, 25, 23, 0.68);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0 12px;
+      gap: 6px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease);
+    }
+
+    .icon-btn-overlay:hover {
+      background: rgba(20, 25, 23, 0.88);
+    }
+
+    /* Controls under viewport */
+    .scanner-actions {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    @media (min-width: 480px) {
+      .scanner-actions {
+        grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+      }
+    }
+
+    .btn-primary {
+      min-height: 56px;
+      padding: 0 24px;
+      border: none;
+      border-radius: var(--radius-md);
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 1.0625rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease), transform 120ms var(--ease);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .btn-primary:active:not(:disabled) {
+      transform: scale(0.985);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-secondary {
+      min-height: 48px;
+      padding: 0 16px;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.9375rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      border-color: var(--ink-muted);
+    }
+
+    .btn-secondary:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .btn-ghost {
+      min-height: 44px;
+      padding: 0 12px;
+      border: none;
+      border-radius: var(--radius-sm);
+      background: transparent;
+      color: var(--ink-muted);
+      font-size: 0.875rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease), color 150ms var(--ease);
+    }
+
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      color: var(--ink);
+    }
+
+    .btn-danger-ghost {
+      color: var(--danger);
+    }
+
+    .btn-danger-ghost:hover:not(:disabled) {
+      background: var(--danger-soft);
+      color: #991b1b;
+    }
+
+    .voice-bar {
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .voice-label {
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .switch-btn {
+      min-height: 40px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
+      transition: background-color 150ms var(--ease), border-color 150ms var(--ease);
+    }
+
+    .switch-btn[aria-pressed="true"] {
+      background: var(--accent-soft);
+      border-color: var(--bin-0-border);
+      color: var(--accent);
+    }
+
+    /* Result Panel */
+    .result-panel {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .result-card {
+      border-radius: var(--radius-lg);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      padding: 20px;
+      transition: background-color 200ms var(--ease), border-color 200ms var(--ease);
+    }
+
+    @media (min-width: 768px) {
+      .result-card {
+        padding: 24px;
+      }
+    }
+
+    .result-card[data-bin="0"] { background: var(--bin-0-bg); border-color: var(--bin-0-border); color: var(--bin-0-text); }
+    .result-card[data-bin="1"] { background: var(--bin-1-bg); border-color: var(--bin-1-border); color: var(--bin-1-text); }
+    .result-card[data-bin="2"] { background: var(--bin-2-bg); border-color: var(--bin-2-border); color: var(--bin-2-text); }
+    .result-card[data-bin="3"] { background: var(--bin-3-bg); border-color: var(--bin-3-border); color: var(--bin-3-text); }
+    .result-card[data-bin="4"] { background: var(--bin-4-bg); border-color: var(--bin-4-border); color: var(--bin-4-text); }
+
+    .result-kicker {
+      margin: 0 0 8px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      opacity: 0.82;
+    }
+
+    .result-bin-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 12px;
+    }
+
+    .bin-swatch {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      flex-shrink: 0;
+    }
+
+    .bin-swatch[data-bin="0"] { background: var(--bin-0-solid); }
+    .bin-swatch[data-bin="1"] { background: var(--bin-1-solid); }
+    .bin-swatch[data-bin="2"] { background: var(--bin-2-solid); }
+    .bin-swatch[data-bin="3"] { background: var(--bin-3-solid); }
+    .bin-swatch[data-bin="4"] { background: var(--bin-4-solid); }
+
+    .result-bin-name {
+      margin: 0;
+      font-size: 1.625rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+
+    .result-category-meta {
+      margin: 4px 0 0;
+      font-size: 0.875rem;
+      opacity: 0.88;
+    }
+
+    .result-tip {
+      margin: 0;
+      font-size: 1rem;
+      line-height: 1.55;
+      font-weight: 500;
+    }
+
+    .result-footer {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid rgba(0, 0, 0, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .result-footer .btn-ghost {
+      color: inherit;
+      opacity: 0.9;
+    }
+
+    .result-footer .btn-ghost:hover {
+      background: rgba(0, 0, 0, 0.06);
+      opacity: 1;
+    }
+
+    .result-empty-title {
+      margin: 0 0 6px;
+      font-size: 1.125rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .result-empty-copy {
+      margin: 0;
+      font-size: 0.9375rem;
+      color: var(--ink-muted);
+      line-height: 1.55;
+    }
+
+    /* Quick 5-bin guide (clean unboxed hairline list) */
+    .guide-title {
+      margin: 0 0 10px;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .guide-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--border);
+    }
+
+    .guide-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 0;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .guide-dot {
+      width: 12px;
+      height: 12px;
+      border-radius: 4px;
+      flex-shrink: 0;
+    }
+
+    .guide-dot[data-bin="0"] { background: var(--bin-0-solid); }
+    .guide-dot[data-bin="1"] { background: var(--bin-1-solid); }
+    .guide-dot[data-bin="2"] { background: var(--bin-2-solid); }
+    .guide-dot[data-bin="3"] { background: var(--bin-3-solid); }
+    .guide-dot[data-bin="4"] { background: var(--bin-4-solid); }
+
+    .guide-main {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .guide-name {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--ink);
+    }
+
+    .guide-tip {
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .guide-bin-label {
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* Admin / Train Mode */
+    .admin-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+
+    .admin-title {
+      margin: 0;
+      font-size: clamp(1.375rem, 2.5vw, 1.875rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+    }
+
+    .admin-subtitle {
+      margin: 4px 0 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .admin-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .admin-webcam-bar {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: center;
+      margin-bottom: 20px;
+    }
+
+    @media (min-width: 768px) {
+      .admin-webcam-bar {
+        grid-template-columns: 280px minmax(0, 1fr);
+        gap: 24px;
+      }
+    }
+
+    .admin-video-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      background: #141917;
+    }
+
+    .admin-video-wrap video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .admin-cam-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .admin-cam-controls h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+    }
+
+    .admin-cam-controls p {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+      max-width: 60ch;
+    }
+
+    .admin-cam-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 4px;
+    }
+
+    .class-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    @media (min-width: 640px) {
+      .class-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 1024px) {
+      .class-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    .class-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .class-card-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .class-card-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .class-title {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 700;
+      color: var(--ink);
+    }
+
+    .class-bin {
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .class-count {
+      text-align: right;
+      flex-shrink: 0;
+    }
+
+    .class-count-num {
+      font-size: 1.5rem;
+      font-weight: 600;
+      line-height: 1;
+      color: var(--ink);
+    }
+
+    .class-count-label {
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+      margin-top: 2px;
+    }
+
+    .class-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .class-actions .btn-secondary {
+      min-height: 44px;
+      font-size: 0.8125rem;
+      padding: 0 10px;
+    }
+
+    .class-card-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      font-size: 0.75rem;
+      color: var(--ink-faint);
+    }
+
+    .class-clear-btn {
+      background: transparent;
+      border: none;
+      color: var(--ink-faint);
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 4px 6px;
+      border-radius: 6px;
+      min-height: 32px;
+    }
+
+    .class-clear-btn:hover:not(:disabled) {
+      color: var(--danger);
+      background: var(--danger-soft);
+    }
+
+    .class-clear-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    /* Reports table inside Admin Mode */
+    .reports-section {
+      margin-top: 28px;
+    }
+
+    .reports-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .reports-head h2 {
+      margin: 0;
+      font-size: 1.0625rem;
+      font-weight: 700;
+    }
+
+    .reports-table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+    }
+
+    .reports-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.875rem;
+      min-width: 520px;
+    }
+
+    .reports-table th,
+    .reports-table td {
+      padding: 12px 14px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .reports-table th {
+      font-size: 0.75rem;
+      font-weight: 600;
+      color: var(--ink-faint);
+      background: var(--surface-subtle);
+    }
+
+    .reports-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .reports-empty {
+      padding: 20px;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+      text-align: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+
+    /* Bottom sheet / Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(20, 25, 23, 0.5);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+    }
+
+    @media (min-width: 640px) {
+      .modal-backdrop {
+        align-items: center;
+        padding: 20px;
+      }
+    }
+
+    .modal-sheet {
+      width: 100%;
+      max-width: 480px;
+      background: var(--surface);
+      border-radius: 24px 24px 0 0;
+      padding: 20px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+      border: 1px solid var(--border);
+    }
+
+    @media (min-width: 640px) {
+      .modal-sheet {
+        border-radius: var(--radius-lg);
+        padding: 24px;
+      }
+    }
+
+    .sheet-handle {
+      width: 40px;
+      height: 4px;
+      border-radius: 99px;
+      background: var(--border-strong);
+      margin: 0 auto 14px;
+    }
+
+    @media (min-width: 640px) {
+      .sheet-handle {
+        display: none;
+      }
+    }
+
+    .modal-title {
+      margin: 0 0 6px;
+      font-size: 1.125rem;
+      font-weight: 700;
+    }
+
+    .modal-desc {
+      margin: 0 0 16px;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .report-options {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .report-option {
+      min-height: 46px;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 600;
+      font-size: 0.875rem;
+      text-align: left;
+      transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+    }
+
+    .report-option:hover {
+      background: var(--surface-subtle);
+    }
+
+    .report-option[aria-checked="true"] {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    .modal-textarea {
+      width: 100%;
+      min-height: 76px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      resize: vertical;
+      margin-bottom: 16px;
+      font-size: 0.875rem;
+      color: var(--ink);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      z-index: 80;
+      background: var(--ink);
+      color: #ffffff;
+      padding: 11px 18px;
+      border-radius: var(--radius-sm);
+      font-size: 0.875rem;
+      font-weight: 500;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 180ms var(--ease), transform 180ms var(--ease);
+      max-width: calc(100vw - 32px);
+      text-align: center;
+    }
+
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
 </head>
 <body>
-  <!-- UI Controls: Video Feed, Category Buttons, Classify Button, Voice & Feedback -->
-  <video id="webcam" autoplay playsinline width="300" height="225"></video>
-  <div id="controls">
-    <button onclick="addExample(0)">Train: Biodegradable (Green)</button>
-    <button onclick="addExample(1)">Train: Recyclable (Blue)</button>
-    <button onclick="addExample(2)">Train: Hazardous (Red)</button>
-    <button onclick="addExample(3)">Train: E-waste (Yellow)</button>
-    <button onclick="addExample(4)">Train: General (Grey)</button>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#scanner" class="brand" id="brandHomeLink">BinBuddy</a>
+      <div class="topbar-actions">
+        <div id="topbarAdminActions" class="topbar-admin-actions view-hidden">
+          <button
+            type="button"
+            id="topbarLoadModelBtn"
+            class="topbar-action-btn topbar-action-load"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Load Model (JSON)</span>
+          </button>
+          <button
+            type="button"
+            id="topbarDownloadModelBtn"
+            class="topbar-action-btn topbar-action-download"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            <span>Download Model (JSON)</span>
+          </button>
+        </div>
+        <button
+          type="button"
+          id="modeToggleBtn"
+          class="mode-toggle"
+          aria-pressed="false"
+          aria-label="Toggle Admin Train Mode"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+          <span id="modeToggleLabel">Admin</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- Status notice (model loading / missing trained model / errors) -->
+    <div id="statusNotice" class="notice view-hidden" role="status" aria-live="polite">
+      <span id="statusNoticeText" class="notice-text"></span>
+      <button id="statusNoticeAction" type="button" class="notice-action view-hidden"></button>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- MODE 1: PUBLIC SCANNER MODE (DEFAULT)                     -->
+    <!-- ========================================================= -->
+    <section id="publicView" aria-label="Public Waste Scanner">
+      <div class="public-intro">
+        <div>
+          <h1 class="public-title" id="publicTitle">Scan waste, find the right bin</h1>
+          <p class="public-meta" id="publicMeta">SWM Rules, 2016 · Point your camera or upload a photo</p>
+        </div>
+
+        <div class="segmented" role="group" aria-label="Language">
+          <button type="button" id="langEnBtn" aria-pressed="true">English</button>
+          <button type="button" id="langHiBtn" aria-pressed="false">हिन्दी</button>
+        </div>
+      </div>
+
+      <div class="scanner-grid">
+        <!-- Left column: Live Camera / Photo Preview & Primary Actions -->
+        <div class="surface-card">
+          <div class="viewport-wrap">
+            <video id="publicWebcam" autoplay playsinline muted></video>
+            <img id="publicPreviewImg" class="preview-contain view-hidden" alt="Selected waste item preview" />
+
+            <div class="viewport-tools">
+              <button type="button" id="clearUploadBtn" class="icon-btn-overlay view-hidden" aria-label="Return to live camera">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18"></path>
+                  <path d="m6 6 12 12"></path>
+                </svg>
+                <span id="useCamText">Live Camera</span>
+              </button>
+              <button type="button" id="flipCamBtn" class="icon-btn-overlay view-hidden" aria-label="Switch camera">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"></path>
+                  <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"></path>
+                  <circle cx="12" cy="12" r="3"></circle>
+                  <path d="m18 22-3-3 3-3"></path>
+                  <path d="m6 2 3 3-3 3"></path>
+                </svg>
+              </button>
+            </div>
+
+            <div id="publicCamFallback" class="camera-fallback">
+              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              <p id="publicCamFallbackText">Allow camera access to scan live, or upload a photo below.</p>
+              <button type="button" id="publicStartCamBtn" class="btn-secondary" style="min-height:44px; padding:0 16px;">Enable Camera</button>
+            </div>
+          </div>
+
+          <div class="scanner-actions">
+            <button type="button" id="scanWasteBtn" class="btn-primary">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 7V5a2 2 0 0 1 2-2h2"></path>
+                <path d="M17 3h2a2 2 0 0 1 2 2v2"></path>
+                <path d="M21 17v2a2 2 0 0 1-2 2h-2"></path>
+                <path d="M7 21H5a2 2 0 0 1-2-2v-2"></path>
+                <line x1="7" y1="12" x2="17" y2="12"></line>
+              </svg>
+              <span id="scanWasteLabel">Scan Waste</span>
+            </button>
+
+            <label for="publicUploadInput" class="btn-secondary" role="button" tabindex="0" id="publicUploadLabel">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <span id="uploadPhotoText">Upload Photo</span>
+            </label>
+            <input id="publicUploadInput" type="file" accept="image/*" class="sr-only" />
+          </div>
+
+          <div class="voice-bar">
+            <span class="voice-label" id="voiceHintText">Voice readout uses your selected language (English / हिन्दी)</span>
+            <button type="button" id="voiceToggleBtn" class="switch-btn" aria-pressed="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+              </svg>
+              <span id="voiceToggleLabel">Voice On</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right column: Result Card + Quick Bin Reference -->
+        <div class="result-panel">
+          <div id="resultCard" class="result-card" aria-live="polite">
+            <div id="resultEmpty">
+              <h2 class="result-empty-title" id="resultEmptyTitle">Ready to scan</h2>
+              <p class="result-empty-copy" id="resultEmptyCopy">Hold a waste item in front of the camera or upload a photo, then tap Scan Waste to see which bin it belongs in.</p>
+            </div>
+
+            <div id="resultFilled" class="view-hidden">
+              <p class="result-kicker" id="resultKicker">Recommended bin</p>
+              <div class="result-bin-row">
+                <div class="bin-swatch" id="resultSwatch" data-bin="0" aria-hidden="true">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M3 6h18"></path>
+                    <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"></path>
+                    <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"></path>
+                  </svg>
+                </div>
+                <div>
+                  <h2 class="result-bin-name" id="resultBinName">Green Bin</h2>
+                  <p class="result-category-meta" id="resultCategoryMeta">Biodegradable · <span class="tabular" id="resultConfidence">94%</span></p>
+                </div>
+              </div>
+              <p class="result-tip" id="resultTip">Compost food scraps and leaves.</p>
+
+              <div class="result-footer">
+                <button type="button" id="replayVoiceBtn" class="btn-ghost">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                    <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  </svg>
+                  <span id="replayVoiceText">Read Aloud</span>
+                </button>
+                <button type="button" id="reportWrongBtn" class="btn-ghost">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path>
+                    <line x1="4" y1="22" x2="4" y2="15"></line>
+                  </svg>
+                  <span id="reportWrongText">Report Wrong Bin</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <section aria-label="Waste bin color guide">
+            <h2 class="guide-title" id="guideTitle">Bin color guide</h2>
+            <ul class="guide-list" id="guideList"></ul>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========================================================= -->
+    <!-- MODE 2: ADMIN / TRAIN MODE (HIDDEN BEHIND CORNER TOGGLE)  -->
+    <!-- ========================================================= -->
+    <section id="adminView" class="view-hidden" aria-label="Admin Train Mode">
+      <div class="admin-header">
+        <div>
+          <h1 class="admin-title">Train Waste Model</h1>
+          <p class="admin-subtitle" id="adminSummary">0 total samples across 5 categories</p>
+        </div>
+
+        <div class="admin-toolbar">
+          <label for="loadModelInput" class="btn-secondary" role="button" tabindex="0">
+            Load Dataset (JSON)
+          </label>
+          <input id="loadModelInput" type="file" accept=".json,application/json" class="sr-only" />
+
+          <button type="button" id="saveModelBtn" class="btn-primary" style="min-height:48px; font-size:0.9375rem; padding:0 18px;">
+            Save Dataset (JSON)
+          </button>
+
+          <button type="button" id="clearAllBtn" class="btn-ghost btn-danger-ghost">Clear All</button>
+        </div>
+      </div>
+
+      <!-- Shared Admin Webcam Panel -->
+      <div class="surface-card admin-webcam-bar">
+        <div class="admin-video-wrap">
+          <video id="adminWebcam" autoplay playsinline muted></video>
+          <div id="adminCamFallback" class="camera-fallback">
+            <p id="adminCamFallbackText">Webcam inactive. Start camera to capture training frames.</p>
+          </div>
+        </div>
+        <div class="admin-cam-controls">
+          <h2>Webcam capture</h2>
+          <p>Point your camera at a waste item and click <strong>Capture Webcam</strong> inside any category card below, or upload multiple photos at once per class. When done, save <strong>binbuddy_trained_model.json</strong> and place it alongside the app to auto-load for public visitors.</p>
+          <div class="admin-cam-actions">
+            <button type="button" id="adminStartCamBtn" class="btn-secondary" style="min-height:44px;">Start / Retry Camera</button>
+            <button type="button" id="backToScannerBtn" class="btn-ghost">Back to Public Scanner</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5 Waste Category Training Cards -->
+      <div id="classGrid" class="class-grid"></div>
+
+      <!-- Wrong Bin Reports Log -->
+      <section class="reports-section" aria-label="Reported wrong bins">
+        <div class="reports-head">
+          <h2 id="reportsHeading">Reported wrong bins</h2>
+          <button type="button" id="clearReportsBtn" class="btn-ghost btn-danger-ghost view-hidden">Clear Reports</button>
+        </div>
+        <div id="reportsContainer"></div>
+      </section>
+    </section>
+  </main>
+
+  <!-- Report Wrong Bin Sheet / Modal -->
+  <div id="reportModal" class="modal-backdrop view-hidden" role="dialog" aria-modal="true" aria-labelledby="reportModalTitle">
+    <div class="modal-sheet">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <h2 class="modal-title" id="reportModalTitle">Report wrong bin</h2>
+      <p class="modal-desc" id="reportModalDesc">Which bin should this item belong in?</p>
+
+      <div id="reportOptions" class="report-options" role="radiogroup" aria-label="Correct bin category"></div>
+
+      <label for="reportNoteInput" class="sr-only">Optional note</label>
+      <textarea id="reportNoteInput" class="modal-textarea" placeholder="Optional note (e.g., greasy pizza box, cracked phone battery)"></textarea>
+
+      <div class="modal-actions">
+        <button type="button" id="cancelReportBtn" class="btn-secondary" style="min-height:44px;">Cancel</button>
+        <button type="button" id="submitReportBtn" class="btn-primary" style="min-height:44px; font-size:0.9375rem; padding:0 20px;">Submit Report</button>
+      </div>
+    </div>
   </div>
-  <button onclick="classifyFrame()">Classify Waste</button>
-  <button onclick="saveModel()">Save Dataset (JSON)</button>
-  <p id="result">Waiting for scan...</p>
+
+  <!-- Inline Toast Feedback -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    // 2. DEFINE BINBUDDY'S 5 WASTE CATEGORIES (Aligned with SWM Rules, 2016)
-    // Stores bin colors, bilingual disposal tips (English + Hindi), and category labels
+    const MODEL_URL = "./binbuddy_trained_model.json";
+    const REPORTS_KEY = "binbuddy_wrong_bin_reports_v1";
+
     const CATEGORIES = [
-      { name: "Biodegradable", bin: "Green Bin", tipEn: "Compost food scraps and leaves.", tipHi: "खाद्य अपशिष्ट और पत्तियों की खाद बनाएं।" },
-      { name: "Recyclable",    bin: "Blue Bin",  tipEn: "Rinse and flatten before disposal.", tipHi: "फेंकने से पहले धोकर चपटा कर दें।" },
-      { name: "Hazardous",     bin: "Red Bin",   tipEn: "Keep sealed; do not mix with wet waste.", tipHi: "बंद करके रखें; गीले कचरे में न मिलाएं।" },
-      { name: "E-waste",       bin: "Yellow Bin",tipEn: "Drop off at an authorized e-waste center.", tipHi: "अधिकृत ई-कचरा केंद्र पर जमा करें।" },
-      { name: "General",       bin: "Grey Bin",  tipEn: "Wrap soiled items securely.", tipHi: "गंदे कचरे को सुरक्षित रूप से लपेटें।" }
+      {
+        id: 0,
+        name: "Biodegradable",
+        nameHi: "जैव निम्नीकरणीय",
+        bin: "Green Bin",
+        binHi: "हरा डब्बा",
+        tipEn: "Compost food scraps, peels, and garden leaves.",
+        tipHi: "खाद्य अपशिष्ट, छिलके और पत्तियों की खाद बनाएं।"
+      },
+      {
+        id: 1,
+        name: "Recyclable",
+        nameHi: "पुनर्चक्रण योग्य",
+        bin: "Blue Bin",
+        binHi: "नीला डब्बा",
+        tipEn: "Rinse and flatten bottles, cans, and clean paper before disposal.",
+        tipHi: "फेंकने से पहले बोतल, डिब्बे और साफ कागज धोकर चपटा कर दें।"
+      },
+      {
+        id: 2,
+        name: "Hazardous",
+        nameHi: "खतरनाक कचरा",
+        bin: "Red Bin",
+        binHi: "लाल डब्बा",
+        tipEn: "Keep sealed and separate; do not mix with wet or dry waste.",
+        tipHi: "बंद करके अलग रखें; गीले या सूखे कचरे में न मिलाएं।"
+      },
+      {
+        id: 3,
+        name: "E-waste",
+        nameHi: "ई-कचरा",
+        bin: "Yellow Bin",
+        binHi: "पीला डब्बा",
+        tipEn: "Drop off electronics, cables, and batteries at an authorized e-waste center.",
+        tipHi: "इलेक्ट्रॉनिक सामान, केबल और बैटरी अधिकृत ई-कचरा केंद्र पर जमा करें।"
+      },
+      {
+        id: 4,
+        name: "General",
+        nameHi: "सामान्य कचरा",
+        bin: "Grey Bin",
+        binHi: "स्लेटी डब्बा",
+        tipEn: "Wrap soiled non-recyclable items securely before throwing away.",
+        tipHi: "गंदे गैर-पुनर्चक्रण योग्य कचरे को सुरक्षित रूप से लपेटें।"
+      }
     ];
 
-    let net;          // Holds the loaded MobileNet CNN model
-    let classifier;   // Holds our custom trainable KNN classifier
-    let currentLang = "en"; // Tracks language toggle for voice/text guidance
-    const videoEl = document.getElementById("webcam");
+    const UI_COPY = {
+      en: {
+        publicTitle: "Scan waste, find the right bin",
+        publicMeta: "SWM Rules, 2016 · Point your camera or upload a photo",
+        scanWaste: "Scan Waste",
+        scanning: "Scanning...",
+        uploadPhoto: "Upload Photo",
+        liveCamera: "Live Camera",
+        enableCamera: "Enable Camera",
+        camFallback: "Allow camera access to scan live, or upload a photo below.",
+        voiceOn: "Voice On",
+        voiceOff: "Voice Off",
+        voiceHint: "Voice readout uses your selected language (English / हिन्दी)",
+        readyTitle: "Ready to scan",
+        readyCopy: "Hold a waste item in front of the camera or upload a photo, then tap Scan Waste to see which bin it belongs in.",
+        recommendedBin: "Recommended bin",
+        readAloud: "Read Aloud",
+        reportWrong: "Report Wrong Bin",
+        guideTitle: "Bin color guide",
+        reportModalTitle: "Report wrong bin",
+        reportModalDesc: "Which bin should this item belong in?",
+        reportPlaceholder: "Optional note (e.g., greasy pizza box, cracked phone battery)",
+        cancel: "Cancel",
+        submitReport: "Submit Report"
+      },
+      hi: {
+        publicTitle: "कचरा स्कैन करें, सही डब्बा जानें",
+        publicMeta: "SWM नियम, 2016 · कैमरा दिखाएं या फोटो अपलोड करें",
+        scanWaste: "कचरा स्कैन करें",
+        scanning: "स्कैन हो रहा है...",
+        uploadPhoto: "फोटो अपलोड करें",
+        liveCamera: "लाइव कैमरा",
+        enableCamera: "कैमरा चालू करें",
+        camFallback: "लाइव स्कैन के लिए कैमरा अनुमति दें या नीचे फोटो अपलोड करें।",
+        voiceOn: "आवाज़ चालू",
+        voiceOff: "आवाज़ बंद",
+        voiceHint: "आवाज़ आपकी चुनी हुई भाषा में सुनाई देगी",
+        readyTitle: "स्कैन के लिए तैयार",
+        readyCopy: "कचरे को कैमरे के सामने रखें या फोटो अपलोड करें, फिर सही डब्बा जानने के लिए स्कैन बटन दबाएं।",
+        recommendedBin: "सही डब्बा",
+        readAloud: "फिर से सुनें",
+        reportWrong: "गलत डब्बे की रिपोर्ट",
+        guideTitle: "डब्बों के रंग की जानकारी",
+        reportModalTitle: "गलत डब्बे की रिपोर्ट करें",
+        reportModalDesc: "यह कचरा किस डब्बे में जाना चाहिए?",
+        reportPlaceholder: "वैकल्पिक टिप्पणी (जैसे: तेल लगा डिब्बा, टूटी बैटरी)",
+        cancel: "रद्द करें",
+        submitReport: "रिपोर्ट भेजें"
+      }
+    };
 
-    // 3. INITIALIZE MODEL & CAMERA ON APP LOAD
-    // Relevance: Loads the pre-trained vision backbone so students can start training immediately
-    async function init() {
-      net = await mobilenet.load();
-      classifier = knnClassifier.create();
+    // App State
+    let net = null;
+    let classifier = null;
+    let featureDim = 1024;
+    let stream = null;
+    let facingMode = "environment";
+    let mode = "public"; // "public" | "admin"
+    let currentLang = "en";
+    let voiceEnabled = true;
+    let isUsingUploadPreview = false;
+    let lastPrediction = null; // { classId, confidence, source }
+    let selectedReportClassId = null;
+    let modelLoadedFromFile = false;
+    let confirmClearAll = false;
+    let toastTimer = null;
+    const sampleCounts = [0, 0, 0, 0, 0];
 
-      // Request live camera stream from the user's phone or laptop
-      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-      videoEl.srcObject = stream;
+    // DOM References
+    const modeToggleBtn = document.getElementById("modeToggleBtn");
+    const modeToggleLabel = document.getElementById("modeToggleLabel");
+    const topbarAdminActions = document.getElementById("topbarAdminActions");
+    const topbarLoadModelBtn = document.getElementById("topbarLoadModelBtn");
+    const topbarDownloadModelBtn = document.getElementById("topbarDownloadModelBtn");
+    const brandHomeLink = document.getElementById("brandHomeLink");
+    const statusNotice = document.getElementById("statusNotice");
+    const statusNoticeText = document.getElementById("statusNoticeText");
+    const statusNoticeAction = document.getElementById("statusNoticeAction");
+
+    const publicView = document.getElementById("publicView");
+    const adminView = document.getElementById("adminView");
+
+    const publicWebcam = document.getElementById("publicWebcam");
+    const publicPreviewImg = document.getElementById("publicPreviewImg");
+    const publicCamFallback = document.getElementById("publicCamFallback");
+    const publicCamFallbackText = document.getElementById("publicCamFallbackText");
+    const publicStartCamBtn = document.getElementById("publicStartCamBtn");
+    const clearUploadBtn = document.getElementById("clearUploadBtn");
+    const flipCamBtn = document.getElementById("flipCamBtn");
+    const scanWasteBtn = document.getElementById("scanWasteBtn");
+    const scanWasteLabel = document.getElementById("scanWasteLabel");
+    const publicUploadInput = document.getElementById("publicUploadInput");
+
+    const langEnBtn = document.getElementById("langEnBtn");
+    const langHiBtn = document.getElementById("langHiBtn");
+    const voiceToggleBtn = document.getElementById("voiceToggleBtn");
+    const voiceToggleLabel = document.getElementById("voiceToggleLabel");
+
+    const resultCard = document.getElementById("resultCard");
+    const resultEmpty = document.getElementById("resultEmpty");
+    const resultFilled = document.getElementById("resultFilled");
+    const resultSwatch = document.getElementById("resultSwatch");
+    const resultBinName = document.getElementById("resultBinName");
+    const resultCategoryMeta = document.getElementById("resultCategoryMeta");
+    const resultConfidence = document.getElementById("resultConfidence");
+    const resultTip = document.getElementById("resultTip");
+    const replayVoiceBtn = document.getElementById("replayVoiceBtn");
+    const reportWrongBtn = document.getElementById("reportWrongBtn");
+    const guideList = document.getElementById("guideList");
+
+    const adminWebcam = document.getElementById("adminWebcam");
+    const adminCamFallback = document.getElementById("adminCamFallback");
+    const adminCamFallbackText = document.getElementById("adminCamFallbackText");
+    const adminStartCamBtn = document.getElementById("adminStartCamBtn");
+    const backToScannerBtn = document.getElementById("backToScannerBtn");
+    const adminSummary = document.getElementById("adminSummary");
+    const classGrid = document.getElementById("classGrid");
+    const loadModelInput = document.getElementById("loadModelInput");
+    const saveModelBtn = document.getElementById("saveModelBtn");
+    const clearAllBtn = document.getElementById("clearAllBtn");
+    const reportsHeading = document.getElementById("reportsHeading");
+    const reportsContainer = document.getElementById("reportsContainer");
+    const clearReportsBtn = document.getElementById("clearReportsBtn");
+
+    const reportModal = document.getElementById("reportModal");
+    const reportOptions = document.getElementById("reportOptions");
+    const reportNoteInput = document.getElementById("reportNoteInput");
+    const cancelReportBtn = document.getElementById("cancelReportBtn");
+    const submitReportBtn = document.getElementById("submitReportBtn");
+
+    const toastEl = document.getElementById("toast");
+
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => {
+        toastEl.classList.remove("show");
+      }, 2800);
     }
 
-    // 4. TRAIN THE MODEL WITH YOUR OWN SAMPLES (Transfer Learning)
-    // Relevance: Lets Team BinBuddy teach the app soiled, crushed, and Indian waste items
-    async function addExample(classId) {
-      // Extract the 'conv_preds' activation (a 1024-number fingerprint of the image)
-      const activation = net.infer(videoEl, "conv_preds");
-      // Map that image fingerprint to the chosen waste bin category (0 to 4)
-      classifier.addExample(activation, classId);
-      // Free GPU/RAM memory to prevent the browser from slowing down
-      activation.dispose();
-      console.log(`Added sample to: ${CATEGORIES[classId].name}`);
-    }
-
-    // 5. CLASSIFY LIVE WASTE IN REAL TIME
-    // Relevance: Compares a new camera frame against all trained samples to pick the right bin
-    async function classifyFrame() {
-      if (classifier.getNumClasses() === 0) {
-        alert("Please add training samples first!");
+    function setNotice(text, variant = "info", actionLabel = "", actionFn = null) {
+      if (!text) {
+        statusNotice.classList.add("view-hidden");
         return;
       }
-      const activation = net.infer(videoEl, "conv_preds");
-      // Predict the closest matching waste category and its confidence score
-      const result = await classifier.predictClass(activation);
-      const item = CATEGORIES[result.label];
-      const confidence = Math.round(result.confidences[result.label] * 100);
+      statusNotice.className = "notice";
+      if (variant === "warn") statusNotice.classList.add("notice-warn");
+      if (variant === "error") statusNotice.classList.add("notice-error");
+      statusNoticeText.textContent = text;
+      if (actionLabel && typeof actionFn === "function") {
+        statusNoticeAction.textContent = actionLabel;
+        statusNoticeAction.onclick = actionFn;
+        statusNoticeAction.classList.remove("view-hidden");
+      } else {
+        statusNoticeAction.classList.add("view-hidden");
+        statusNoticeAction.onclick = null;
+      }
+    }
 
-      // Display the result and disposal tip to the user
-      const tip = currentLang === "en" ? item.tipEn : item.tipHi;
-      document.getElementById("result").innerText = `${item.name} → ${item.bin} (${confidence}%) | ${tip}`;
+    function totalSamples() {
+      return sampleCounts.reduce((sum, n) => sum + n, 0);
+    }
 
-      // Trigger built-in voice readout (no paid TTS API needed)
-      speakTip(`${item.name}. Put in ${item.bin}. ${tip}`);
+    function syncCountsFromClassifier() {
+      if (!classifier) return;
+      const counts = classifier.getClassExampleCount();
+      for (let i = 0; i < CATEGORIES.length; i++) {
+        sampleCounts[i] = counts[i] || counts[String(i)] || 0;
+      }
+      renderAdminSummary();
+      renderClassGridCounts();
+    }
+
+    function renderAdminSummary() {
+      const total = totalSamples();
+      const trainedClasses = sampleCounts.filter((c) => c > 0).length;
+      adminSummary.textContent = `${total} total sample${total === 1 ? "" : "s"} across ${trainedClasses} of 5 categories`;
+    }
+
+    function renderClassGridCounts() {
+      CATEGORIES.forEach((cat) => {
+        const countEl = document.getElementById(`classCount-${cat.id}`);
+        const clearEl = document.getElementById(`classClear-${cat.id}`);
+        if (countEl) countEl.textContent = String(sampleCounts[cat.id]);
+        if (clearEl) clearEl.disabled = sampleCounts[cat.id] === 0;
+      });
+    }
+
+    function buildClassGrid() {
+      classGrid.innerHTML = "";
+      CATEGORIES.forEach((cat) => {
+        const card = document.createElement("article");
+        card.className = "class-card";
+        card.innerHTML = `
+          <div class="class-card-head">
+            <div class="class-card-title-row">
+              <span class="guide-dot" data-bin="${cat.id}" aria-hidden="true" style="width:14px;height:14px;"></span>
+              <div>
+                <h3 class="class-title">${cat.name}</h3>
+                <div class="class-bin">${cat.bin}</div>
+              </div>
+            </div>
+            <div class="class-count">
+              <div class="class-count-num tabular" id="classCount-${cat.id}">${sampleCounts[cat.id]}</div>
+              <div class="class-count-label">images</div>
+            </div>
+          </div>
+
+          <div class="class-actions">
+            <label for="uploadClass-${cat.id}" class="btn-secondary" role="button" tabindex="0">Upload Images</label>
+            <input id="uploadClass-${cat.id}" type="file" accept="image/*" multiple class="sr-only" />
+            <button type="button" class="btn-secondary" id="captureClass-${cat.id}">Capture Webcam</button>
+          </div>
+
+          <div class="class-card-foot">
+            <span id="classStatus-${cat.id}">Ready to train</span>
+            <button type="button" class="class-clear-btn" id="classClear-${cat.id}" ${sampleCounts[cat.id] === 0 ? "disabled" : ""}>Clear class</button>
+          </div>
+        `;
+        classGrid.appendChild(card);
+
+        const uploadInput = document.getElementById(`uploadClass-${cat.id}`);
+        uploadInput.addEventListener("change", (e) => {
+          handleBatchUpload(cat.id, e.target.files);
+          e.target.value = "";
+        });
+
+        const uploadLabel = uploadInput.previousElementSibling;
+        uploadLabel.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            uploadInput.click();
+          }
+        });
+
+        document.getElementById(`captureClass-${cat.id}`).addEventListener("click", () => {
+          addWebcamExample(cat.id);
+        });
+
+        document.getElementById(`classClear-${cat.id}`).addEventListener("click", () => {
+          clearCategory(cat.id);
+        });
+      });
+    }
+
+    function renderGuideList() {
+      guideList.innerHTML = "";
+      CATEGORIES.forEach((cat) => {
+        const li = document.createElement("li");
+        li.className = "guide-item";
+        const catName = currentLang === "hi" ? cat.nameHi : cat.name;
+        const binName = currentLang === "hi" ? cat.binHi : cat.bin;
+        const tip = currentLang === "hi" ? cat.tipHi : cat.tipEn;
+        li.innerHTML = `
+          <span class="guide-dot" data-bin="${cat.id}" aria-hidden="true"></span>
+          <div class="guide-main">
+            <div class="guide-name">${catName}</div>
+            <div class="guide-tip">${tip}</div>
+          </div>
+          <span class="guide-bin-label">${binName}</span>
+        `;
+        guideList.appendChild(li);
+      });
+    }
+
+    function applyLanguage() {
+      const copy = UI_COPY[currentLang];
+      langEnBtn.setAttribute("aria-pressed", String(currentLang === "en"));
+      langHiBtn.setAttribute("aria-pressed", String(currentLang === "hi"));
+
+      document.getElementById("publicTitle").textContent = copy.publicTitle;
+      document.getElementById("publicMeta").textContent = copy.publicMeta;
+      scanWasteLabel.textContent = copy.scanWaste;
+      document.getElementById("uploadPhotoText").textContent = copy.uploadPhoto;
+      document.getElementById("useCamText").textContent = copy.liveCamera;
+      publicStartCamBtn.textContent = copy.enableCamera;
+      if (!stream) publicCamFallbackText.textContent = copy.camFallback;
+      document.getElementById("voiceHintText").textContent = copy.voiceHint;
+      voiceToggleLabel.textContent = voiceEnabled ? copy.voiceOn : copy.voiceOff;
+      document.getElementById("resultEmptyTitle").textContent = copy.readyTitle;
+      document.getElementById("resultEmptyCopy").textContent = copy.readyCopy;
+      document.getElementById("resultKicker").textContent = copy.recommendedBin;
+      document.getElementById("replayVoiceText").textContent = copy.readAloud;
+      document.getElementById("reportWrongText").textContent = copy.reportWrong;
+      document.getElementById("guideTitle").textContent = copy.guideTitle;
+
+      document.getElementById("reportModalTitle").textContent = copy.reportModalTitle;
+      document.getElementById("reportModalDesc").textContent = copy.reportModalDesc;
+      reportNoteInput.placeholder = copy.reportPlaceholder;
+      cancelReportBtn.textContent = copy.cancel;
+      submitReportBtn.textContent = copy.submitReport;
+
+      renderGuideList();
+      if (lastPrediction) {
+        renderPrediction(lastPrediction.classId, lastPrediction.confidence, false);
+      }
+    }
+
+    function setMode(nextMode) {
+      mode = nextMode;
+      const isAdmin = mode === "admin";
+      modeToggleBtn.setAttribute("aria-pressed", String(isAdmin));
+      modeToggleLabel.textContent = isAdmin ? "Done" : "Admin";
+      topbarAdminActions.classList.toggle("view-hidden", !isAdmin);
+      publicView.classList.toggle("view-hidden", isAdmin);
+      adminView.classList.toggle("view-hidden", !isAdmin);
+
+      if (stream) {
+        publicWebcam.srcObject = stream;
+        adminWebcam.srcObject = stream;
+        publicWebcam.play().catch(() => {});
+        adminWebcam.play().catch(() => {});
+      }
+
+      if (isAdmin) {
+        confirmClearAll = false;
+        clearAllBtn.textContent = "Clear All";
+        syncCountsFromClassifier();
+        renderReports();
+      } else {
+        updatePublicNotice();
+      }
+    }
+
+    function updatePublicNotice() {
+      if (!net) return;
+      if (classifier && classifier.getNumClasses() === 0) {
+        setNotice(
+          "No trained model loaded yet (binbuddy_trained_model.json not found). Open Admin mode to train categories or load a saved model.",
+          "warn",
+          "Open Admin",
+          () => setMode("admin")
+        );
+      } else {
+        setNotice("");
+      }
+    }
+
+    // Camera management
+    function stopCameraStream() {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+      }
+      publicWebcam.srcObject = null;
+      adminWebcam.srcObject = null;
+      publicCamFallback.classList.remove("view-hidden");
+      adminCamFallback.classList.remove("view-hidden");
+      flipCamBtn.classList.add("view-hidden");
+    }
+
+    async function startCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        const msg = "Camera API is not available here. You can still upload waste photos.";
+        publicCamFallbackText.textContent = msg;
+        adminCamFallbackText.textContent = msg;
+        return false;
+      }
+
+      stopCameraStream();
+
+      try {
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: facingMode } },
+            audio: false
+          });
+        } catch (constraintErr) {
+          stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
+
+        publicWebcam.srcObject = stream;
+        adminWebcam.srcObject = stream;
+        await publicWebcam.play().catch(() => {});
+        await adminWebcam.play().catch(() => {});
+
+        publicCamFallback.classList.add("view-hidden");
+        adminCamFallback.classList.add("view-hidden");
+        if (!isUsingUploadPreview) {
+          flipCamBtn.classList.remove("view-hidden");
+        }
+        return true;
+      } catch (err) {
+        const denied = err && (err.name === "NotAllowedError" || err.name === "PermissionDeniedError");
+        const notFound = err && err.name === "NotFoundError";
+        const msg = denied
+          ? "Camera permission was dismissed or denied. Allow access to scan live, or upload a photo."
+          : notFound
+            ? "No camera detected on this device. Upload a photo instead."
+            : "Could not start the camera. You can upload a photo instead.";
+        publicCamFallbackText.textContent = msg;
+        adminCamFallbackText.textContent = msg;
+        publicCamFallback.classList.remove("view-hidden");
+        adminCamFallback.classList.remove("view-hidden");
+        return false;
+      }
+    }
+
+    function isVideoReady(videoEl) {
+      return Boolean(stream && videoEl.srcObject && videoEl.readyState >= 2 && videoEl.videoWidth > 0);
+    }
+
+    // Load MobileNet + determine feature vector length dynamically
+    async function initModel() {
+      setNotice("Loading waste recognition model...");
+      try {
+        net = await mobilenet.load();
+        classifier = knnClassifier.create();
+
+        // Probe exact activation length so flat JSON arrays reshape safely
+        const dummy = tf.zeros([224, 224, 3]);
+        const probe = net.infer(dummy, "conv_preds");
+        const shape = probe.shape;
+        featureDim = shape.length >= 2 ? shape[shape.length - 1] : probe.size;
+        probe.dispose();
+        dummy.dispose();
+      } catch (err) {
+        setNotice(
+          "Could not load the recognition model. Check your internet connection and reload the page.",
+          "error"
+        );
+        return false;
+      }
+
+      // Auto-load binbuddy_trained_model.json on startup
+      await tryAutoLoadModel();
+      return true;
+    }
+
+    async function tryAutoLoadModel() {
+      try {
+        const res = await fetch(MODEL_URL, { cache: "no-store" });
+        if (!res.ok) {
+          modelLoadedFromFile = false;
+          updatePublicNotice();
+          return false;
+        }
+        const raw = await res.json();
+        const loadedCount = applySerializedDataset(raw);
+        modelLoadedFromFile = loadedCount > 0;
+        syncCountsFromClassifier();
+        updatePublicNotice();
+        if (modelLoadedFromFile) {
+          showToast(`Loaded trained model (${loadedCount} images)`);
+        }
+        return modelLoadedFromFile;
+      } catch (_err) {
+        modelLoadedFromFile = false;
+        updatePublicNotice();
+        return false;
+      }
+    }
+
+    function applySerializedDataset(serialized) {
+      if (!serialized || typeof serialized !== "object") {
+        throw new Error("Invalid dataset JSON format.");
+      }
+      const nextDataset = {};
+      let totalLoaded = 0;
+
+      Object.keys(serialized).forEach((key) => {
+        const entry = serialized[key];
+        let values = null;
+        let shape = null;
+
+        if (Array.isArray(entry)) {
+          values = entry;
+          if (values.length > 0 && featureDim > 0 && values.length % featureDim === 0) {
+            shape = [values.length / featureDim, featureDim];
+          }
+        } else if (entry && Array.isArray(entry.data) && Array.isArray(entry.shape) && entry.shape.length === 2) {
+          values = entry.data;
+          shape = entry.shape;
+        }
+
+        if (values && shape && shape[0] > 0 && shape[1] === featureDim) {
+          nextDataset[key] = tf.tensor2d(values, shape);
+          totalLoaded += shape[0];
+        }
+      });
+
+      if (totalLoaded === 0) {
+        throw new Error("No valid training samples found in JSON file.");
+      }
+
+      classifier.clearAllClasses();
+      classifier.setClassifierDataset(nextDataset);
+      return totalLoaded;
+    }
+
+    // Admin Training: Webcam capture
+    function addWebcamExample(classId) {
+      if (!net || !classifier) {
+        showToast("Model is still loading. Please wait.");
+        return;
+      }
+      if (!isVideoReady(adminWebcam)) {
+        showToast("Start the camera first or upload images.");
+        return;
+      }
+      const activation = net.infer(adminWebcam, "conv_preds");
+      classifier.addExample(activation, classId);
       activation.dispose();
+      syncCountsFromClassifier();
+
+      const statusEl = document.getElementById(`classStatus-${classId}`);
+      if (statusEl) statusEl.textContent = "Added webcam frame";
+      showToast(`Added sample to ${CATEGORIES[classId].name}`);
     }
 
-    // 6. VOICE GUIDANCE USING WEB SPEECH API
-    // Relevance: Closes the accessibility/language gap for regional-language & non-literate users
-    function speakTip(text) {
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = currentLang === "hi" ? "hi-IN" : "en-IN";
-      window.speechSynthesis.speak(utterance);
+    // Admin Training: Multiple image upload
+    function loadImageElement(file) {
+      return new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          resolve({ img, url });
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(url);
+          reject(new Error(`Failed to read ${file.name}`));
+        };
+        img.src = url;
+      });
     }
 
-    // 7. SAVE TRAINED MODEL AS JSON
-    // Relevance: Lets teammates export their trained dataset and share it without a paid database
+    async function handleBatchUpload(classId, fileList) {
+      if (!fileList || fileList.length === 0) return;
+      if (!net || !classifier) {
+        showToast("Model is still loading. Please wait.");
+        return;
+      }
+
+      const files = Array.from(fileList).filter((f) => f.type.startsWith("image/"));
+      if (files.length === 0) {
+        showToast("Please select image files.");
+        return;
+      }
+
+      const statusEl = document.getElementById(`classStatus-${classId}`);
+      let added = 0;
+
+      for (let i = 0; i < files.length; i++) {
+        if (statusEl) statusEl.textContent = `Processing ${i + 1} of ${files.length}...`;
+        try {
+          const { img, url } = await loadImageElement(files[i]);
+          const activation = net.infer(img, "conv_preds");
+          classifier.addExample(activation, classId);
+          activation.dispose();
+          URL.revokeObjectURL(url);
+          added++;
+          // Yield to browser so count updates visibly on large batches
+          if (i % 3 === 0) {
+            syncCountsFromClassifier();
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        } catch (_err) {
+          // Skip unreadable image file and continue batch
+        }
+      }
+
+      syncCountsFromClassifier();
+      if (statusEl) {
+        statusEl.textContent = added > 0 ? `Added ${added} image${added === 1 ? "" : "s"}` : "Could not read images";
+      }
+      if (added > 0) {
+        showToast(`Trained ${CATEGORIES[classId].name} with ${added} image${added === 1 ? "" : "s"}`);
+      }
+    }
+
+    function clearCategory(classId) {
+      if (!classifier || sampleCounts[classId] === 0) return;
+      classifier.clearClass(classId);
+      syncCountsFromClassifier();
+      const statusEl = document.getElementById(`classStatus-${classId}`);
+      if (statusEl) statusEl.textContent = "Cleared";
+      showToast(`Cleared ${CATEGORIES[classId].name}`);
+    }
+
+    function handleClearAll() {
+      if (!classifier || totalSamples() === 0) return;
+      if (!confirmClearAll) {
+        confirmClearAll = true;
+        clearAllBtn.textContent = "Confirm Clear All";
+        setTimeout(() => {
+          if (confirmClearAll) {
+            confirmClearAll = false;
+            clearAllBtn.textContent = "Clear All";
+          }
+        }, 4000);
+        return;
+      }
+      classifier.clearAllClasses();
+      confirmClearAll = false;
+      clearAllBtn.textContent = "Clear All";
+      syncCountsFromClassifier();
+      CATEGORIES.forEach((cat) => {
+        const statusEl = document.getElementById(`classStatus-${cat.id}`);
+        if (statusEl) statusEl.textContent = "Ready to train";
+      });
+      showToast("Cleared all trained samples");
+    }
+
+    // Export binbuddy_trained_model.json (compatible flat-array format)
     function saveModel() {
+      if (!classifier || classifier.getNumClasses() === 0) {
+        showToast("Add at least one training image before saving.");
+        return;
+      }
       const dataset = classifier.getClassifierDataset();
       const serialized = {};
       Object.keys(dataset).forEach((key) => {
         serialized[key] = Array.from(dataset[key].dataSync());
       });
+
       const blob = new Blob([JSON.stringify(serialized)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      link.href = URL.createObjectURL(blob);
+      link.href = url;
       link.download = "binbuddy_trained_model.json";
+      document.body.appendChild(link);
       link.click();
+      document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Downloaded binbuddy_trained_model.json");
+    }
+
+    // Manual JSON import inside Admin Mode
+    async function handleLoadModelFile(file) {
+      if (!file) return;
+      if (!net || !classifier) {
+        showToast("Model is still loading. Please wait.");
+        return;
+      }
+      try {
+        const text = await file.text();
+        const raw = JSON.parse(text);
+        const count = applySerializedDataset(raw);
+        syncCountsFromClassifier();
+        updatePublicNotice();
+        showToast(`Imported ${count} trained images`);
+      } catch (err) {
+        showToast(err && err.message ? err.message : "Could not load JSON dataset.");
+      }
+    }
+
+    // Public Classification
+    async function classifyElement(sourceEl, sourceLabel) {
+      if (!net || !classifier) {
+        showToast("Model is still loading. Please wait.");
+        return;
+      }
+      if (classifier.getNumClasses() === 0) {
+        updatePublicNotice();
+        showToast("No trained model loaded yet. Open Admin mode to train.");
+        return;
+      }
+
+      scanWasteBtn.disabled = true;
+      scanWasteLabel.textContent = UI_COPY[currentLang].scanning;
+
+      try {
+        const activation = net.infer(sourceEl, "conv_preds");
+        const prediction = await classifier.predictClass(activation);
+        activation.dispose();
+
+        const classId = Number(prediction.label);
+        const confidence = Math.round((prediction.confidences[prediction.label] || 0) * 100);
+        lastPrediction = { classId, confidence, source: sourceLabel };
+        renderPrediction(classId, confidence, true);
+      } catch (_err) {
+        showToast("Could not classify this image. Try another photo.");
+      } finally {
+        scanWasteBtn.disabled = false;
+        scanWasteLabel.textContent = UI_COPY[currentLang].scanWaste;
+      }
+    }
+
+    function renderPrediction(classId, confidence, shouldSpeak) {
+      const item = CATEGORIES[classId];
+      if (!item) return;
+
+      resultEmpty.classList.add("view-hidden");
+      resultFilled.classList.remove("view-hidden");
+      resultCard.setAttribute("data-bin", String(classId));
+      resultSwatch.setAttribute("data-bin", String(classId));
+
+      const isHi = currentLang === "hi";
+      const binLabel = isHi ? item.binHi : item.bin;
+      const catName = isHi ? item.nameHi : item.name;
+      const tip = isHi ? item.tipHi : item.tipEn;
+
+      resultBinName.textContent = binLabel;
+      resultCategoryMeta.innerHTML = `${catName} · <span class="tabular">${confidence}%</span>`;
+      resultTip.textContent = tip;
+
+      if (shouldSpeak && voiceEnabled) {
+        const speechText = isHi
+          ? `${catName}। ${binLabel} में डालें। ${tip}`
+          : `${catName}. Put in ${binLabel}. ${tip}`;
+        speakTip(speechText);
+      }
+    }
+
+    function speakTip(text) {
+      if (!("speechSynthesis" in window)) return;
+      try {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = currentLang === "hi" ? "hi-IN" : "en-IN";
+        window.speechSynthesis.speak(utterance);
+      } catch (_err) {
+        // Ignore speech synthesis errors on restricted devices
+      }
+    }
+
+    function replayCurrentVoice() {
+      if (!lastPrediction) return;
+      const item = CATEGORIES[lastPrediction.classId];
+      if (!item) return;
+      const isHi = currentLang === "hi";
+      const speechText = isHi
+        ? `${item.nameHi}। ${item.binHi} में डालें। ${item.tipHi}`
+        : `${item.name}. Put in ${item.bin}. ${item.tipEn}`;
+      speakTip(speechText);
+    }
+
+    // Wrong Bin Reports (localStorage so Admin Mode can inspect them)
+    function loadReports() {
+      try {
+        const raw = localStorage.getItem(REPORTS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (_err) {
+        return [];
+      }
+    }
+
+    function saveReports(list) {
+      try {
+        localStorage.setItem(REPORTS_KEY, JSON.stringify(list));
+      } catch (_err) {
+        // Storage quota or restricted mode
+      }
+    }
+
+    function openReportModal() {
+      if (!lastPrediction) return;
+      selectedReportClassId = null;
+      reportNoteInput.value = "";
+      reportOptions.innerHTML = "";
+
+      CATEGORIES.forEach((cat) => {
+        if (cat.id === lastPrediction.classId) return;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "report-option";
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", "false");
+        const label = currentLang === "hi" ? `${cat.binHi} (${cat.nameHi})` : `${cat.bin} (${cat.name})`;
+        btn.innerHTML = `<span class="guide-dot" data-bin="${cat.id}" aria-hidden="true"></span><span>${label}</span>`;
+        btn.addEventListener("click", () => {
+          selectedReportClassId = cat.id;
+          Array.from(reportOptions.children).forEach((el) => el.setAttribute("aria-checked", "false"));
+          btn.setAttribute("aria-checked", "true");
+        });
+        reportOptions.appendChild(btn);
+      });
+
+      reportModal.classList.remove("view-hidden");
+    }
+
+    function closeReportModal() {
+      reportModal.classList.add("view-hidden");
+    }
+
+    function submitReport() {
+      if (!lastPrediction) return;
+      if (selectedReportClassId === null) {
+        showToast(currentLang === "hi" ? "कृपया सही डब्बा चुनें" : "Select the correct bin first.");
+        return;
+      }
+
+      const reports = loadReports();
+      reports.unshift({
+        id: Date.now(),
+        timestamp: new Date().toISOString(),
+        predictedId: lastPrediction.classId,
+        confidence: lastPrediction.confidence,
+        suggestedId: selectedReportClassId,
+        note: reportNoteInput.value.trim(),
+        source: lastPrediction.source
+      });
+      saveReports(reports.slice(0, 100));
+      closeReportModal();
+      showToast(currentLang === "hi" ? "रिपोर्ट सेव हो गई। धन्यवाद!" : "Report saved. Thank you for helping improve BinBuddy.");
+      if (mode === "admin") renderReports();
+    }
+
+    function renderReports() {
+      const reports = loadReports();
+      reportsHeading.textContent = `Reported wrong bins (${reports.length})`;
+      clearReportsBtn.classList.toggle("view-hidden", reports.length === 0);
+
+      if (reports.length === 0) {
+        reportsContainer.innerHTML = `<div class="reports-empty">No wrong bin reports yet.</div>`;
+        return;
+      }
+
+      const rows = reports.map((r) => {
+        const pred = CATEGORIES[r.predictedId];
+        const sugg = CATEGORIES[r.suggestedId];
+        const when = new Date(r.timestamp).toLocaleString(undefined, {
+          month: "short",
+          day: "numeric",
+          hour: "2-digit",
+          minute: "2-digit"
+        });
+        const safeNote = r.note ? r.note.replace(/[<>&]/g, (c) => ({ "<": "&lt;", ">": "&gt;", "&": "&amp;" }[c])) : "—";
+        return `
+          <tr>
+            <td class="tabular" style="white-space:nowrap;">${when}</td>
+            <td>${pred ? `${pred.name} (${pred.bin})` : "Unknown"} · <span class="tabular">${r.confidence}%</span></td>
+            <td>${sugg ? `${sugg.name} (${sugg.bin})` : "Unknown"}</td>
+            <td>${safeNote}</td>
+          </tr>
+        `;
+      }).join("");
+
+      reportsContainer.innerHTML = `
+        <div class="reports-table-wrap">
+          <table class="reports-table">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Predicted</th>
+                <th>Correct bin</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    // Event Wiring
+    modeToggleBtn.addEventListener("click", () => {
+      setMode(mode === "public" ? "admin" : "public");
+    });
+
+    brandHomeLink.addEventListener("click", (e) => {
+      e.preventDefault();
+      setMode("public");
+    });
+
+    backToScannerBtn.addEventListener("click", () => setMode("public"));
+
+    langEnBtn.addEventListener("click", () => {
+      currentLang = "en";
+      applyLanguage();
+    });
+
+    langHiBtn.addEventListener("click", () => {
+      currentLang = "hi";
+      applyLanguage();
+    });
+
+    voiceToggleBtn.addEventListener("click", () => {
+      voiceEnabled = !voiceEnabled;
+      voiceToggleBtn.setAttribute("aria-pressed", String(voiceEnabled));
+      voiceToggleLabel.textContent = voiceEnabled ? UI_COPY[currentLang].voiceOn : UI_COPY[currentLang].voiceOff;
+      if (!voiceEnabled && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    });
+
+    publicStartCamBtn.addEventListener("click", startCamera);
+    adminStartCamBtn.addEventListener("click", startCamera);
+
+    flipCamBtn.addEventListener("click", async () => {
+      facingMode = facingMode === "environment" ? "user" : "environment";
+      await startCamera();
+    });
+
+    scanWasteBtn.addEventListener("click", async () => {
+      if (isUsingUploadPreview && publicPreviewImg.complete && publicPreviewImg.naturalWidth > 0) {
+        await classifyElement(publicPreviewImg, "photo");
+      } else if (isVideoReady(publicWebcam)) {
+        await classifyElement(publicWebcam, "camera");
+      } else {
+        showToast(currentLang === "hi" ? "कैमरा चालू करें या फोटो अपलोड करें" : "Enable the camera or upload a photo first.");
+      }
+    });
+
+    // Public photo upload -> show preview and classify immediately
+    const publicUploadLabel = document.getElementById("publicUploadLabel");
+    publicUploadLabel.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        publicUploadInput.click();
+      }
+    });
+
+    publicUploadInput.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        publicPreviewImg.src = reader.result;
+        publicPreviewImg.classList.remove("view-hidden");
+        publicWebcam.classList.add("view-hidden");
+        publicCamFallback.classList.add("view-hidden");
+        flipCamBtn.classList.add("view-hidden");
+        clearUploadBtn.classList.remove("view-hidden");
+        isUsingUploadPreview = true;
+
+        publicPreviewImg.onload = () => {
+          classifyElement(publicPreviewImg, "photo");
+        };
+      };
+      reader.readAsDataURL(file);
+    });
+
+    clearUploadBtn.addEventListener("click", () => {
+      isUsingUploadPreview = false;
+      publicPreviewImg.classList.add("view-hidden");
+      publicPreviewImg.src = "";
+      publicWebcam.classList.remove("view-hidden");
+      clearUploadBtn.classList.add("view-hidden");
+      if (stream) {
+        publicCamFallback.classList.add("view-hidden");
+        flipCamBtn.classList.remove("view-hidden");
+      } else {
+        publicCamFallback.classList.remove("view-hidden");
+      }
+    });
+
+    replayVoiceBtn.addEventListener("click", replayCurrentVoice);
+    reportWrongBtn.addEventListener("click", openReportModal);
+    cancelReportBtn.addEventListener("click", closeReportModal);
+    submitReportBtn.addEventListener("click", submitReport);
+
+    reportModal.addEventListener("click", (e) => {
+      if (e.target === reportModal) closeReportModal();
+    });
+
+    // Admin actions
+    saveModelBtn.addEventListener("click", saveModel);
+    topbarDownloadModelBtn.addEventListener("click", saveModel);
+    topbarLoadModelBtn.addEventListener("click", () => loadModelInput.click());
+    clearAllBtn.addEventListener("click", handleClearAll);
+
+    loadModelInput.addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      e.target.value = "";
+      handleLoadModelFile(file);
+    });
+
+    loadModelInput.previousElementSibling.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        loadModelInput.click();
+      }
+    });
+
+    clearReportsBtn.addEventListener("click", () => {
+      saveReports([]);
+      renderReports();
+      showToast("Cleared wrong bin reports");
+    });
+
+    // Boot
+    async function init() {
+      buildClassGrid();
+      applyLanguage();
+      renderReports();
+      // Start model load and camera in parallel; camera failures are caught gracefully
+      initModel();
+      startCamera();
     }
 
     init();

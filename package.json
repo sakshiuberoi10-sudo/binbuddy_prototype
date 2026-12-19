@@ -1,0 +1,16 @@
+{
+  "name": "binbuddy-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BinBuddy: AI Waste Segregation Assistant using a trainable MobileNet + KNN model to classify waste into 5 Indian SWM bins with bilingual (English/Hindi) voice guidance.",
+  "type": "module",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check server.js",
+    "lint": "node --check server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
