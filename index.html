@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>BinBuddy — AI Waste Segregation Assistant</title>
+
+  <!-- 1. IMPORT ML LIBRARIES (Zero Paid Software) -->
+  <!-- TensorFlow.js runs neural networks directly inside the browser (no GPU server needed) -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0"></script>
+  <!-- MobileNet is a pre-trained CNN that converts any waste photo into numerical features -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/mobilenet@2.1.1"></script>
+  <!-- KNN Classifier lets Team BinBuddy train custom Indian waste classes on top of MobileNet -->
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier@1.2.4"></script>
+</head>
+<body>
+  <!-- UI Controls: Video Feed, Category Buttons, Classify Button, Voice & Feedback -->
+  <video id="webcam" autoplay playsinline width="300" height="225"></video>
+  <div id="controls">
+    <button onclick="addExample(0)">Train: Biodegradable (Green)</button>
+    <button onclick="addExample(1)">Train: Recyclable (Blue)</button>
+    <button onclick="addExample(2)">Train: Hazardous (Red)</button>
+    <button onclick="addExample(3)">Train: E-waste (Yellow)</button>
+    <button onclick="addExample(4)">Train: General (Grey)</button>
+  </div>
+  <button onclick="classifyFrame()">Classify Waste</button>
+  <button onclick="saveModel()">Save Dataset (JSON)</button>
+  <p id="result">Waiting for scan...</p>
+
+  <script>
+    // 2. DEFINE BINBUDDY'S 5 WASTE CATEGORIES (Aligned with SWM Rules, 2016)
+    // Stores bin colors, bilingual disposal tips (English + Hindi), and category labels
+    const CATEGORIES = [
+      { name: "Biodegradable", bin: "Green Bin", tipEn: "Compost food scraps and leaves.", tipHi: "खाद्य अपशिष्ट और पत्तियों की खाद बनाएं।" },
+      { name: "Recyclable",    bin: "Blue Bin",  tipEn: "Rinse and flatten before disposal.", tipHi: "फेंकने से पहले धोकर चपटा कर दें।" },
+      { name: "Hazardous",     bin: "Red Bin",   tipEn: "Keep sealed; do not mix with wet waste.", tipHi: "बंद करके रखें; गीले कचरे में न मिलाएं।" },
+      { name: "E-waste",       bin: "Yellow Bin",tipEn: "Drop off at an authorized e-waste center.", tipHi: "अधिकृत ई-कचरा केंद्र पर जमा करें।" },
+      { name: "General",       bin: "Grey Bin",  tipEn: "Wrap soiled items securely.", tipHi: "गंदे कचरे को सुरक्षित रूप से लपेटें।" }
+    ];
+
+    let net;          // Holds the loaded MobileNet CNN model
+    let classifier;   // Holds our custom trainable KNN classifier
+    let currentLang = "en"; // Tracks language toggle for voice/text guidance
+    const videoEl = document.getElementById("webcam");
+
+    // 3. INITIALIZE MODEL & CAMERA ON APP LOAD
+    // Relevance: Loads the pre-trained vision backbone so students can start training immediately
+    async function init() {
+      net = await mobilenet.load();
+      classifier = knnClassifier.create();
+
+      // Request live camera stream from the user's phone or laptop
+      const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      videoEl.srcObject = stream;
+    }
+
+    // 4. TRAIN THE MODEL WITH YOUR OWN SAMPLES (Transfer Learning)
+    // Relevance: Lets Team BinBuddy teach the app soiled, crushed, and Indian waste items
+    async function addExample(classId) {
+      // Extract the 'conv_preds' activation (a 1024-number fingerprint of the image)
+      const activation = net.infer(videoEl, "conv_preds");
+      // Map that image fingerprint to the chosen waste bin category (0 to 4)
+      classifier.addExample(activation, classId);
+      // Free GPU/RAM memory to prevent the browser from slowing down
+      activation.dispose();
+      console.log(`Added sample to: ${CATEGORIES[classId].name}`);
+    }
+
+    // 5. CLASSIFY LIVE WASTE IN REAL TIME
+    // Relevance: Compares a new camera frame against all trained samples to pick the right bin
+    async function classifyFrame() {
+      if (classifier.getNumClasses() === 0) {
+        alert("Please add training samples first!");
+        return;
+      }
+      const activation = net.infer(videoEl, "conv_preds");
+      // Predict the closest matching waste category and its confidence score
+      const result = await classifier.predictClass(activation);
+      const item = CATEGORIES[result.label];
+      const confidence = Math.round(result.confidences[result.label] * 100);
+
+      // Display the result and disposal tip to the user
+      const tip = currentLang === "en" ? item.tipEn : item.tipHi;
+      document.getElementById("result").innerText = `${item.name} → ${item.bin} (${confidence}%) | ${tip}`;
+
+      // Trigger built-in voice readout (no paid TTS API needed)
+      speakTip(`${item.name}. Put in ${item.bin}. ${tip}`);
+      activation.dispose();
+    }
+
+    // 6. VOICE GUIDANCE USING WEB SPEECH API
+    // Relevance: Closes the accessibility/language gap for regional-language & non-literate users
+    function speakTip(text) {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = currentLang === "hi" ? "hi-IN" : "en-IN";
+      window.speechSynthesis.speak(utterance);
+    }
+
+    // 7. SAVE TRAINED MODEL AS JSON
+    // Relevance: Lets teammates export their trained dataset and share it without a paid database
+    function saveModel() {
+      const dataset = classifier.getClassifierDataset();
+      const serialized = {};
+      Object.keys(dataset).forEach((key) => {
+        serialized[key] = Array.from(dataset[key].dataSync());
+      });
+      const blob = new Blob([JSON.stringify(serialized)], { type: "application/json" });
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = "binbuddy_trained_model.json";
+      link.click();
+    }
+
+    init();
+  </script>
+</body>
+</html>
