@@ -1479,7 +1479,8 @@
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script>
-    const MODEL_URL = "./binbuddy_trained_model.json";
+    const MODEL_URL = "https://raw.githubusercontent.com/sakshiuberoi10-sudo/binbuddy_prototype/main/binbuddy_trained_model.json";
+    const LOCAL_MODEL_URL = "./binbuddy_trained_model.json";
     const REPORTS_KEY = "binbuddy_wrong_bin_reports_v1";
 
     const CATEGORIES = [
@@ -1859,7 +1860,7 @@
       if (!net) return;
       if (classifier && classifier.getNumClasses() === 0) {
         setNotice(
-          "No trained model loaded yet (binbuddy_trained_model.json not found). Open Admin mode to train categories or load a saved model.",
+          "Could not auto-load the trained model. Open Admin mode to train categories or use Load Model (JSON).",
           "warn",
           "Open Admin",
           () => setMode("admin")
@@ -1961,27 +1962,28 @@
     }
 
     async function tryAutoLoadModel() {
-      try {
-        const res = await fetch(MODEL_URL, { cache: "no-store" });
-        if (!res.ok) {
-          modelLoadedFromFile = false;
-          updatePublicNotice();
-          return false;
+      const sources = [MODEL_URL, LOCAL_MODEL_URL];
+      for (const url of sources) {
+        try {
+          const res = await fetch(url, { cache: "no-store" });
+          if (!res.ok) continue;
+          const text = await res.text();
+          const raw = JSON.parse(text);
+          const loadedCount = applySerializedDataset(raw);
+          if (loadedCount > 0) {
+            modelLoadedFromFile = true;
+            syncCountsFromClassifier();
+            updatePublicNotice();
+            showToast(`Loaded trained model (${loadedCount} images)`);
+            return true;
+          }
+        } catch (err) {
+          console.warn(`Failed to load model from ${url}:`, err);
         }
-        const raw = await res.json();
-        const loadedCount = applySerializedDataset(raw);
-        modelLoadedFromFile = loadedCount > 0;
-        syncCountsFromClassifier();
-        updatePublicNotice();
-        if (modelLoadedFromFile) {
-          showToast(`Loaded trained model (${loadedCount} images)`);
-        }
-        return modelLoadedFromFile;
-      } catch (_err) {
-        modelLoadedFromFile = false;
-        updatePublicNotice();
-        return false;
       }
+      modelLoadedFromFile = false;
+      updatePublicNotice();
+      return false;
     }
 
     function applySerializedDataset(serialized) {
